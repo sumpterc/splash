@@ -7,6 +7,7 @@
 #include "engine/Status.hpp"
 #include "engine/ThermalState.hpp"
 #include "model/ResidentDecoder.hpp"
+#include "model/SsdReaders.hpp"
 
 #include <chrono>
 #include <cstdint>
@@ -109,6 +110,27 @@ private:
 // and compute failures, a command's want of GPU memory among them, remain
 // immediate and fail-closed.
 inline constexpr auto kStartupMemoryRecoveryPoll = std::chrono::seconds(1);
+
+// The name of the directory a persistent tier of the resident target keeps
+// its files in, as persistentCacheNamespace names the other targets': a
+// digest of the pack (model::NemoChonk::packIdentity), whether its trunk was
+// quantized as it loaded, the format and sizes of what the copies hold, and
+// the experts a token takes where they are not the model's own count (0).
+[[nodiscard]] std::string residentCacheNamespace(std::string_view packIdentity, bool quantizedTrunk,
+                                                 uint64_t stateBytes, uint64_t pageBytes,
+                                                 uint32_t expertsPerToken = 0);
+// The same for the target a start serves: the pack its root holds, the trunk
+// and experts the start chose for it, and the bytes of what the copies hold.
+[[nodiscard]] std::string residentCacheNamespace(const RuntimeResourcesConfig &config,
+                                                 const model::ResidentDecoder &target);
+// The resident target's SSD tier, opened where the disk takes it (openDiskTier)
+// from the quota the command line set and the target's own sizes: its state
+// and KV files' slots sized to them, the KV file's one label, and the
+// namespace's directory for a persistent tier (cacheNamespace, empty for
+// none). Off, with its reason, where the quota holds no state of the target's.
+[[nodiscard]] DiskTier openResidentTier(const RuntimeResourcesConfig &config, const model::ResidentStore &target,
+                                        const std::string &cacheNamespace,
+                                        const std::shared_ptr<model::SsdReaders> &readers);
 
 // The wire limits of a model served with maxContext tokens: prompts and
 // outputs up to the context, the engine's step and draft query rows, and a

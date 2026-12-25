@@ -6,6 +6,7 @@
 #include "TestCache.hpp"
 #include "TestChecks.hpp"
 #include "TestFiles.hpp"
+#include "engine/Bootstrap.hpp"
 #include "engine/Engine.hpp"
 #include "engine/ResidentCache.hpp"
 #include "metal/MetalBackend.hpp"
@@ -232,9 +233,7 @@ class Served final {
 public:
   Served(metal::MetalBackend &backend, ResidentDecoder &decoder, const engine::RuntimeResourcesConfig &config,
          uint32_t checkpointTokens = 0)
-      : governor_(backend, uint64_t{24} << 30, 1, 1, engine::queryHostMemory, 0), extent_{decoder},
-        cache_(config, decoder, std::make_shared<model::SsdReaders>(4)),
-        engine_(engineConfig(governor_, checkpointTokens), cache_.cache(), decoder, events_) {}
+      : Served(backend, decoder, config, std::make_shared<model::SsdReaders>(4), checkpointTokens) {}
 
   // Greedy tokens of the prompt, or with none asked for its last logits.
   Events run(const std::vector<uint32_t> &prompt, uint32_t tokens) {
@@ -276,6 +275,18 @@ public:
   engine::ResidentCache &cache() { return cache_; }
 
 private:
+  Served(metal::MetalBackend &backend, ResidentDecoder &decoder, const engine::RuntimeResourcesConfig &config,
+         std::shared_ptr<model::SsdReaders> readers, uint32_t checkpointTokens)
+      : governor_(backend, uint64_t{24} << 30, 1, 1, engine::queryHostMemory, 0), extent_{decoder},
+        cache_(decoder, readers,
+               engine::openResidentTier(config, decoder,
+                                         config.persistentCache
+                                             ? engine::residentCacheNamespace(config, decoder)
+                                             : std::string{},
+                                         readers),
+               config.cacheHistorySpacingTokens),
+        engine_(engineConfig(governor_, checkpointTokens), cache_.cache(), decoder, events_) {}
+
   static engine::EngineConfig engineConfig(engine::MemoryGovernor &governor, uint32_t checkpointTokens) {
     engine::EngineConfig config;
     config.maxContext = kContext;

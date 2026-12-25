@@ -1,54 +1,12 @@
 #include "engine/ResidentCache.hpp"
 
-#include "StderrLine.hpp"
-#include "engine/DiskLabels.hpp"
-#include "model/WeightStore.hpp"
-
 #include <algorithm>
-#include <sstream>
 #include <stdexcept>
 #include <utility>
 
 namespace splash::engine {
-namespace {
 
-DiskTier openTier(const RuntimeResourcesConfig &config, const model::ResidentDecoder &target,
-                  const ResidentPageFormat &format, const std::shared_ptr<model::SsdReaders> &readers) {
-  const uint64_t quota = config.cacheDisk.automatic ? kAutomaticCacheDiskBytes : config.cacheDisk.bytes;
-  if (!quota) return {};
-  const uint64_t stateBytes = target.stateBytes();
-  if (quota < model::SlotFile::slotBytesFor(stateBytes)) {
-    DiskTier off;
-    off.offReason = "its quota holds no state of " + std::to_string(stateBytes >> 20) + " MiB";
-    logLine("SSD cache off: ", off.offReason, ".");
-    return off;
-  }
-  const model::SlotFile::Options options{.deferWrites = readers->criticalBusyProbe()};
-  const std::string name =
-      config.persistentCache
-          ? residentCacheNamespace(model::NemoChonk::packIdentity(config.modelRoot),
-                                   config.weights == model::gguf::Float16Weights::Q8_0, stateBytes,
-                                   format.payloadBytes(kv::Component::Base), config.expertsPerToken)
-          : std::string{};
-  return openDiskTier(config, name, quota,
-                      {{model::SlotFile::slotBytesFor(format.payloadBytes(kv::Component::Base)), options}},
-                      kvSlotLabelBytes(false), stateBytes, options, false, readers);
-}
-
-} // namespace
-
-std::string residentCacheNamespace(std::string_view packIdentity, bool quantizedTrunk, uint64_t stateBytes,
-                                   uint64_t pageBytes, uint32_t expertsPerToken) {
-  std::ostringstream canonical;
-  canonical << "splash-resident-cache-v" << kPersistentCacheFormat << '.' << model::NemoChonk::cacheFormat << '\n'
-            << packIdentity << (quantizedTrunk ? " trunk q8_0\n" : "\n") << "page " << kv::kPageTokens << ' '
-            << pageBytes << "\nstate " << stateBytes << '\n';
-  if (expertsPerToken && expertsPerToken != model::NemoChonk::expertsPerToken)
-    canonical << "experts " << expertsPerToken << '\n';
-  return model::weightDigest(canonical.str()).substr(0, CacheDirectory::kNamespaceDigits);
-}
-
-ResidentPages::ResidentPages(const model::ResidentDecoder &decoder)
+ResidentPages::ResidentPages(const model::ResidentStore &decoder)
     : target(decoder), held{decoder.pageSpanBytes()} {}
 
 std::vector<std::span<const std::byte>> ResidentPageFormat::transferSpans(const ResidentPages &pages,
@@ -67,17 +25,16 @@ void ResidentPageFormat::scatterPage(std::span<const std::byte> payload, const R
   }
 }
 
-ResidentCache::ResidentCache(const RuntimeResourcesConfig &config, model::ResidentDecoder &target,
-                             std::shared_ptr<model::SsdReaders> readers)
-    : target_(target), pages_(target),
-      disk_(openTier(config, target, ResidentPageFormat(pages_.layout()), readers)),
+ResidentCache::ResidentCache(model::ResidentStore &target, std::shared_ptr<model::SsdReaders> readers, DiskTier disk,
+                             uint32_t cacheHistorySpacingTokens)
+    : target_(target), pages_(target), disk_(std::move(disk)),
       persistent_(std::move(disk_.persistent)),
       tier_(disk_.kv.empty() ? nullptr
                              : std::make_unique<Tier>(pages_, ResidentPageFormat(pages_.layout()), disk_.kv,
                                                       std::move(readers))),
       pool_(target, target.pageCount()), cache_(pool_, tier_.get(), disk_.budget) {
   target_.keepStatesIn(disk_.states);
-  cache_.sparseHistory(config.cacheHistorySpacingTokens);
+  cache_.sparseHistory(cacheHistorySpacingTokens);
   if (DiskSpace *space = disk_.space.get())
     cache_.setDiskMeasure([space] { space->measure(); }, [space] { return space->fullReportWaits(); });
   if (!disk_.offReason.empty()) cache_.setDiskOff(disk_.offReason);
@@ -116,7 +73,7 @@ bool ResidentCache::drainReleased() {
 }
 
 bool ResidentCache::KvMemory::restore(const metal::AllocationAdmission &) {
-  // The target admits the memory itself (ResidentDecoder::allocateExtent).
+  // The target admits the memory itself (model::ResidentStore::allocateExtent).
   const metal::AllocationResult restored = pool_.fillRunway(kv::PageForm::Full);
   if (!restored)
     throw metal::MetalAllocationError(

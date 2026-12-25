@@ -1,10 +1,11 @@
 #pragma once
 
 #include "engine/Cache.hpp"
+#include "engine/CacheTier.hpp"
 #include "engine/KvPageTier.hpp"
 #include "engine/KvPool.hpp"
-#include "engine/RuntimeResources.hpp"
-#include "model/ResidentDecoder.hpp"
+#include "model/ResidentStore.hpp"
+#include "model/SsdReaders.hpp"
 #include "model/WeightMemory.hpp"
 
 #include <cstddef>
@@ -12,13 +13,12 @@
 #include <memory>
 #include <span>
 #include <string>
-#include <string_view>
 #include <vector>
 
 namespace splash::engine {
 
 // The resident target's pages as the KV tier reaches them: one part, all a
-// page holds (model::ResidentDecoder::pageSpans), always in memory.
+// page holds (model::ResidentStore::pageSpans), always in memory.
 struct ResidentPages final {
   struct Layout final {
     uint64_t pageBytes = 0;
@@ -27,12 +27,12 @@ struct ResidentPages final {
     }
     bool operator==(const Layout &) const = default;
   };
-  explicit ResidentPages(const model::ResidentDecoder &decoder);
+  explicit ResidentPages(const model::ResidentStore &decoder);
   [[nodiscard]] Layout layout() const noexcept { return held; }
   [[nodiscard]] static constexpr kv::PageForm form(uint32_t) noexcept { return kv::PageForm::Full; }
   [[nodiscard]] static std::vector<std::span<std::byte>> indexSpans(uint32_t) { return {}; }
 
-  const model::ResidentDecoder &target;
+  const model::ResidentStore &target;
   Layout held;
 };
 
@@ -54,25 +54,19 @@ private:
   ResidentPages::Layout layout_;
 };
 
-// The name of the directory a persistent tier of the resident target keeps
-// its files in, as persistentCacheNamespace names the other targets': from
-// the pack (model::NemoChonk::packIdentity), whether its trunk was quantized
-// as it loaded, the format and sizes of what the copies hold, and the experts
-// a token takes where they are not the model's own count (0).
-[[nodiscard]] std::string residentCacheNamespace(std::string_view packIdentity, bool quantizedTrunk,
-                                                 uint64_t stateBytes, uint64_t pageBytes,
-                                                 uint32_t expertsPerToken = 0);
-
 // The resident target's prefix cache: its pages and states in memory and,
-// with a quota (RuntimeResourcesConfig::cacheDisk), their copies on the SSD
-// tier every target uses, whose reads share `readers` with the target's
-// streamed experts. A persistent tier (persistentCache) takes back what the
-// last process left as the cache is made. The target outlives it, and gives
-// its K/V memory back through it while idle (model::NemoChonk::setKvMemory).
+// on the tier a start opened for it (DiskTier, Bootstrap.hpp
+// openResidentTier), their copies on the SSD every target uses, whose reads
+// share `readers` with the target's streamed experts. A persistent tier
+// (cacheNamespace, empty for none) takes back what the last process left as
+// the cache is made, keeping its files under the directory of the name,
+// which engine assembly names from the pack the target serves
+// (Bootstrap.hpp residentCacheNamespace). The target outlives it, and gives
+// its K/V memory back through it while idle (model::ResidentStore::setKvMemory).
 class ResidentCache final {
 public:
-  ResidentCache(const RuntimeResourcesConfig &config, model::ResidentDecoder &target,
-                std::shared_ptr<model::SsdReaders> readers);
+  ResidentCache(model::ResidentStore &target, std::shared_ptr<model::SsdReaders> readers, DiskTier disk,
+                uint32_t cacheHistorySpacingTokens);
   ~ResidentCache();
   ResidentCache(const ResidentCache &) = delete;
   ResidentCache &operator=(const ResidentCache &) = delete;
@@ -93,9 +87,9 @@ private:
   using Tier = BasicKvPageTier<ResidentPages, ResidentPageFormat>;
 
   // The pool's one extent, which the target's K/V memory follows
-  // (ResidentDecoder::releaseExtent). A release takes every page and state
-  // out of memory that can go now and starts the SSD cache's writes of the
-  // others (drainReleased).
+  // (model::ResidentStore::releaseExtent). A release takes every page and
+  // state out of memory that can go now and starts the SSD cache's writes
+  // of the others (drainReleased).
   class KvMemory final : public model::WeightMemory {
   public:
     KvMemory(KvPool &pool, Cache &cache) noexcept : pool_(pool), cache_(cache) {}
@@ -108,7 +102,7 @@ private:
     Cache &cache_;
   };
 
-  model::ResidentDecoder &target_;
+  model::ResidentStore &target_;
   ResidentPages pages_;
   DiskTier disk_;
   PersistentTier persistent_;

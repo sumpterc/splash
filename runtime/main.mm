@@ -423,7 +423,13 @@ int serveResident(engine::RuntimeBootstrapConfig config, engine::FdTransport &tr
   }
   governor.ledger().close(claim);
   for (model::ElasticPool *elastic : target->pools()) governor.ledger().addPool(*elastic);
-  ResidentCache resident(resources, *target, readers);
+  ResidentCache resident(*target, readers,
+                         openResidentTier(resources, *target,
+                                          resources.persistentCache
+                                              ? residentCacheNamespace(resources, *target)
+                                              : std::string{},
+                                          readers),
+                         resources.cacheHistorySpacingTokens);
   config.nativeLoop.engineFailed = [&] { resident.engineFailed(); };
   core.vocabularySize = ResidentModel::vocabulary;
   core.weights = WeightResidencyConfig{&target->weightMemory(), admit, resources.idleReleaseSeconds * 1000};

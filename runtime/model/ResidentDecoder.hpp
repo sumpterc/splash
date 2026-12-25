@@ -2,6 +2,7 @@
 
 #include "model/Model.hpp"
 #include "model/NemoChonk.hpp"
+#include "model/ResidentStore.hpp"
 #include "model/SlotFile.hpp"
 #include "model/WeightMemory.hpp"
 
@@ -12,7 +13,7 @@ namespace splash::model {
 // A target with its own predictor has no external draft. Each lane owns its
 // recurrent state. After preemption the engine replays the committed tokens,
 // so no page alone is a reusable prompt.
-class ResidentDecoder final : public Model, public kv::ExtentStorage {
+class ResidentDecoder final : public Model, public ResidentStore {
 public:
   static constexpr std::string_view family = NemoChonk::family;
   static constexpr uint32_t maximumContext = NemoChonk::maximumContext;
@@ -56,9 +57,9 @@ public:
   // The SSD copies of cached states: their file, whose slots hold a state's
   // stateBytes(), set before the first request, and a state an earlier
   // process left there.
-  void keepStatesIn(std::shared_ptr<SlotFile> file) noexcept { stateFile_ = std::move(file); }
-  [[nodiscard]] uint64_t stateBytes() const noexcept { return model_.snapshotBytes(); }
-  [[nodiscard]] std::shared_ptr<const CompositeState> adoptState(const SlotRecord &record) const;
+  void keepStatesIn(std::shared_ptr<SlotFile> file) noexcept override { stateFile_ = std::move(file); }
+  [[nodiscard]] uint64_t stateBytes() const noexcept override { return model_.snapshotBytes(); }
+  [[nodiscard]] std::shared_ptr<const CompositeState> adoptState(const SlotRecord &record) const override;
   [[nodiscard]] bool canSnapshotToDisk() const noexcept override { return stateFile_ && stateFile_->takesWrite(); }
   std::unique_ptr<StateOffload> snapshotToDisk(uint64_t id, std::function<void()> completion) override;
   uint64_t releaseIdleBuffer(bool) noexcept override { return 0; }
@@ -72,7 +73,7 @@ public:
   [[nodiscard]] ModelTelemetry telemetry() const noexcept { return telemetry_; }
   void preparePipelines() { model_.preparePipelines(); }
   WeightMemory &weightMemory() noexcept { return model_.weightMemory(); }
-  void setKvMemory(WeightMemory *kv) noexcept { model_.setKvMemory(kv); }
+  void setKvMemory(WeightMemory *kv) noexcept override { model_.setKvMemory(kv); }
 
   uint32_t pageCount() const noexcept override { return pages_; }
   uint32_t extentPages() const noexcept override { return pages_; }
@@ -82,8 +83,10 @@ public:
   [[nodiscard]] bool extentAllocated() const noexcept { return allocated_; }
   void copyPages(std::span<const kv::PageCopy> copies) override;
   void clearPages(std::span<const uint32_t> pages) override;
-  [[nodiscard]] std::vector<std::span<std::byte>> pageSpans(uint32_t page) const { return model_.pageSpans(page); }
-  [[nodiscard]] uint64_t pageSpanBytes() const noexcept { return model_.pageSpanBytes(); }
+  [[nodiscard]] std::vector<std::span<std::byte>> pageSpans(uint32_t page) const override {
+    return model_.pageSpans(page);
+  }
+  [[nodiscard]] uint64_t pageSpanBytes() const noexcept override { return model_.pageSpanBytes(); }
 
 private:
   struct Sequence;

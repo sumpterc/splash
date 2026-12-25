@@ -1,5 +1,11 @@
 #include "engine/Bootstrap.hpp"
 #include "StderrLine.hpp"
+#include "engine/DiskLabels.hpp"
+#include "engine/DiskSpace.hpp"
+#include "model/NemoChonk.hpp"
+#include "model/SlotFile.hpp"
+#include "model/WeightStore.hpp"
+#include "ops/PagedKv.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -48,6 +54,40 @@ reportForResourceFailure(const RuntimeResourcesError &error) {
 }
 
 } // namespace
+
+std::string residentCacheNamespace(std::string_view packIdentity, bool quantizedTrunk, uint64_t stateBytes,
+                                   uint64_t pageBytes, uint32_t expertsPerToken) {
+  std::ostringstream canonical;
+  canonical << "splash-resident-cache-v" << kPersistentCacheFormat << '.' << model::NemoChonk::cacheFormat << '\n'
+            << packIdentity << (quantizedTrunk ? " trunk q8_0\n" : "\n") << "page " << kv::kPageTokens << ' '
+            << pageBytes << "\nstate " << stateBytes << '\n';
+  if (expertsPerToken && expertsPerToken != model::NemoChonk::expertsPerToken)
+    canonical << "experts " << expertsPerToken << '\n';
+  return model::weightDigest(canonical.str()).substr(0, CacheDirectory::kNamespaceDigits);
+}
+
+std::string residentCacheNamespace(const RuntimeResourcesConfig &config, const model::ResidentDecoder &target) {
+  return residentCacheNamespace(model::NemoChonk::packIdentity(config.modelRoot),
+                                config.weights == model::gguf::Float16Weights::Q8_0, target.stateBytes(),
+                                target.pageSpanBytes(), config.expertsPerToken);
+}
+
+DiskTier openResidentTier(const RuntimeResourcesConfig &config, const model::ResidentStore &target,
+                          const std::string &cacheNamespace, const std::shared_ptr<model::SsdReaders> &readers) {
+  const uint64_t quota = config.cacheDisk.automatic ? kAutomaticCacheDiskBytes : config.cacheDisk.bytes;
+  if (!quota) return {};
+  const uint64_t stateBytes = target.stateBytes();
+  if (quota < model::SlotFile::slotBytesFor(stateBytes)) {
+    DiskTier off;
+    off.offReason = "its quota holds no state of " + std::to_string(stateBytes >> 20) + " MiB";
+    logLine("SSD cache off: ", off.offReason, ".");
+    return off;
+  }
+  const model::SlotFile::Options options{.deferWrites = readers->criticalBusyProbe()};
+  return openDiskTier(config, cacheNamespace, quota,
+                      {{model::SlotFile::slotBytesFor(target.pageSpanBytes()), options}},
+                      kvSlotLabelBytes(false), stateBytes, options, false, readers);
+}
 
 std::string_view runtimeBootstrapStageName(RuntimeBootstrapStage stage) {
   switch (stage) {
