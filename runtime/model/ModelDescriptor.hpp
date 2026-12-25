@@ -142,6 +142,11 @@ struct ModelDescriptor final {
                                                   VisionSource visionSource);
 [[nodiscard]] ModelDescriptor
 inspectModelRoot(const std::filesystem::path &root);
+// Whether the upstream model configuration at `config` names NemoChonk: its
+// model_type, or its text_config's for a multimodal checkpoint. False for a
+// file that is missing or holds no such object, as a root NemoChonk does not
+// serve from is (NemoChonk::isResidentRoot).
+[[nodiscard]] bool isNemochonkConfig(const std::filesystem::path &config);
 // The layout of the PEFT LoRA adapter in `directory` (a root's lora/, which
 // inspectModelRoot reads with it), from its adapter_config.json;
 // std::invalid_argument naming every key of a variant Splash does not apply.

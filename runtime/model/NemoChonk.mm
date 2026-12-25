@@ -11,6 +11,7 @@
 #include "metal/abi/QuantTables.h"
 #include "model/LatentExpertStore.hpp"
 #include "model/Model.hpp"
+#include "model/ModelDescriptor.hpp"
 #include "model/SafetensorsCheckpoint.hpp"
 #include "model/StepScratch.hpp"
 #include "model/WeightImages.hpp"
@@ -1758,16 +1759,7 @@ ops::ProjectionShape af4g64Shape(uint32_t out, uint32_t in) {
 bool NemoChonk::isResidentRoot(const std::filesystem::path &root) {
   std::error_code error;
   if (std::filesystem::is_regular_file(root / "target/params.json", error)) return true;
-  const auto configPath = root / "config.json";
-  if (!std::filesystem::is_regular_file(configPath, error)) return false;
-  @autoreleasepool {
-    NSData *data = [NSData dataWithContentsOfFile:@(configPath.c_str())];
-    id parsed = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
-    if (![parsed isKindOfClass:NSDictionary.class]) return false;
-    if ([parsed[@"model_type"] isEqual:@"nemochonk"]) return true;
-    id text = parsed[@"text_config"];
-    return [text isKindOfClass:NSDictionary.class] && [text[@"model_type"] isEqual:@"nemochonk"];
-  }
+  return isNemochonkConfig(root / "config.json");
 }
 
 static std::atomic<uint64_t> trunkSavedBytes{0};

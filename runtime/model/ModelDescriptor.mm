@@ -1824,6 +1824,14 @@ void validateNemochonkVisionConfig(NSDictionary *config) {
 
 } // namespace
 
+bool isNemochonkConfig(const std::filesystem::path &config) {
+  @autoreleasepool {
+    NSData *data = [NSData dataWithContentsOfFile:@(config.c_str())];
+    id parsed = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+    return isNemochonkConfig([parsed isKindOfClass:NSDictionary.class] ? parsed : nil);
+  }
+}
+
 ModelDescriptor inspectModelRoot(const std::filesystem::path &root) {
   @autoreleasepool {
     std::string sourceIdentity;
