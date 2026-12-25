@@ -177,6 +177,11 @@ class ModelFamily:
     # tiktoken tokenizer (TokenizerRelease); None where a target must hold a
     # tokenizer.json.
     tokenizer_release: TokenizerRelease | None = None
+    # Whether the family's models serve through the resident target, whose
+    # fixed layout and options `splash serve` matches before the engine
+    # starts (server._resident_options), and whose routed experts
+    # --experts-per-token serves fewer of.
+    resident: bool = False
 
 
 FAMILIES = (
@@ -235,6 +240,7 @@ FAMILIES = (
         projectors=("BF16", "F16"),
         projector_type=gguf.PIXTRAL_PROJECTOR,
         text_fallback=True,
+        resident=True,
     ),
     # Its vision tower is a muse-glimmer-1.5 projector beside its GGUFs: its
     # publisher's holds the blocks' matrices in Q4_1 and Q8_0 (and so does
@@ -295,10 +301,10 @@ def option_report(engine_facts):
             "prompt_switches_reasoning": family.chat_format.prompt_switches_reasoning,
             "loops": family.loops,
             "thinking_budget": family.chat_format.takes_thinking_budget,
-            "served_experts": family.chat_format == TEKKEN,
+            "served_experts": family.resident,
         }
         unusable = {flag for flag, fact in needs.items() if not facts[fact]}
-        if family.chat_format == TEKKEN:
+        if family.resident:
             unusable.update(serve_options.RESIDENT_OPTIONS)
         report[family.name] = {
             "unusable": sorted(unusable),

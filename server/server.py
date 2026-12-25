@@ -1623,8 +1623,7 @@ def main():
             )
         # Its vocabulary, which the grammars' table covers (ConstraintFactory).
         vocabulary = assembly.vocabulary(model_root)
-        native_mistral = family.chat_format == TEKKEN
-        if native_mistral:
+        if family.resident:
             _resident_options(args)
         if args.loop_adapter is not None:
             named = args.loop_adapter
@@ -1691,8 +1690,11 @@ def main():
         # 0.35-0.75 s. A tokenizer the loader cannot read fails with whatever
         # its parsers raise, such as a KeyError for a tokenizer.json without
         # added_tokens: each is the model's.
+        # The Tekken format's tokenizer is its own file, not a transformers
+        # folder.
+        tekken_tokenizer = family.chat_format == TEKKEN
         try:
-            if native_mistral:
+            if tekken_tokenizer:
                 from .tekken import Tekken
 
                 tokenizer = Tekken(model_root / "tokenizer/tekken.json")
@@ -1709,7 +1711,7 @@ def main():
         )
         chat_templates = (
             tokenizer
-            if native_mistral
+            if tekken_tokenizer
             else ChatTemplates(
                 tokenizer,
                 override=custom,
